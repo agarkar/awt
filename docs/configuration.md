@@ -46,7 +46,11 @@ Custom executable names or full paths for `tmux`, `agy`, `yazi`, `lazygit`, `nvi
 ### `[keybindings]`
 - `enabled` (bool, default `true`): Register ATW prefix shortcuts.
 - `respect_existing` (bool, default `true`): Skip binding any key explicitly bound in `~/.tmux.conf` or `~/.config/tmux/tmux.conf`.
-- `focus_agent`, `focus_files`, `focus_git`, `focus_editor`, `focus_shell`, `new_agent`, `help`, `detach`: Single-key bindings under your `tmux` Prefix.
+- `focus_agent`, `focus_files`, `focus_git`, `focus_editor`, `focus_shell`, `new_agent`, `help`, `detach`, `stop_session`: Single-key bindings under your `tmux` Prefix.
+
+### `[mouse]`
+- `enabled` (bool, default `true`): Enables session-scoped `tmux` mouse support (`mouse on`) for ATW workspaces without changing global `tmux` mouse settings.
+- `shortcuts` (bool, default `true`): Registers ATW status-bar and pane-border mouse bindings (`MouseDown1StatusLeft` menu, `MouseDown2StatusLeft` focus agent, `MouseDown1StatusRight` focus Git, `DoubleClick1Border` toggle zoom), skipping any mouse event already customized in `~/.tmux.conf` when `respect_existing = true`.
 
 ## Environment Variable Overrides
 

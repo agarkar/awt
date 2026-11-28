@@ -608,7 +608,7 @@ EOF
     chmod +x "${dir}/${tool}"
   done
 
-  # 3. Mock `nvim` supporting `--help` (`--listen` / `--server`) and logging `--remote` calls
+  # 3. Mock `nvim` supporting `--help` (`--listen` / `--server`), `--remote-expr`, and logging `--remote` calls
   cat > "${dir}/nvim" <<'EOF'
 #!/usr/bin/env bash
 if [ "${1:-}" = "--version" ]; then
@@ -622,6 +622,12 @@ if [ "${1:-}" = "--help" ]; then
   echo "  --remote <files>     Edit files on the target server"
   exit 0
 fi
+case " $* " in
+  *" --remote-expr "*)
+    echo "1"
+    exit 0
+    ;;
+esac
 printf 'nvim %s\n' "$*" >> "${MOCK_NVIM_LOG:-/tmp/nvim.log}"
 exit 0
 EOF

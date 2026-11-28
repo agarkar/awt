@@ -49,6 +49,9 @@ enabled = true
 respect_existing = true
 focus_agent = "A"
 focus_editor = "E"
+
+[mouse]
+enabled = false
 EOF
 
 PROJ="${TEST_SANDBOX}/cfg-project"
@@ -76,6 +79,8 @@ assert_eq "False" "$bound_f" "conflicting key 'f' was not overwritten in tmux"
 assert_eq "False" "$bound_g" "conflicting key 'g' was not overwritten in tmux"
 assert_eq "True" "$bound_A" "custom focus_agent = 'A' was bound"
 assert_eq "True" "$bound_E" "custom focus_editor = 'E' was bound"
+mouse_opt="$(tmux_state_query 'st["sessions"]["'"$sess"'"]["options"].get("mouse")')"
+assert_eq "off" "$mouse_opt" "mouse.enabled = false sets session mouse option to off"
 
 # 4. Verify pane proportions and clamping (files=30% -> right=70%, git clamped 95->50%)
 right_pct="$(tmux_state_query 'st["sessions"]["'"$sess"'"]["windows"][0]["panes"][1]["pct"]')"
@@ -94,7 +99,122 @@ assert_contains "$status_right" "win:workspace" "status bar shows active window"
 assert_not_contains "$status_right" "tokens" "status bar never fabricates unverified token metrics"
 assert_not_contains "$status_right" "approvals" "status bar never fabricates unverified approval counts"
 
-# 7. Verify all pre-existing user dotfiles are byte-for-byte identical
+# 7. Verify bundled Yazi TOML configs have no invalid top-level `"$schema"` keys (and parse cleanly in real Yazi if installed)
+for yf in "${ATW_REPO_ROOT}/config/yazi/yazi.toml" "${ATW_REPO_ROOT}/config/yazi/keymap.toml"; do
+  yf_content="$(cat "$yf")"
+  assert_not_contains "$yf_content" '"$schema"' "$(basename "$yf") uses #:schema comment instead of invalid \$schema TOML key"
+done
+
+REAL_YAZI=""
+for yc in "${HOME}/.cargo/bin/yazi" "/home/gbuilder/.cargo/bin/yazi" "/usr/local/bin/yazi" "/opt/homebrew/bin/yazi" "/usr/bin/yazi"; do
+  if [ -x "$yc" ]; then
+    REAL_YAZI="$yc"
+    break
+  fi
+done
+if [ -n "$REAL_YAZI" ]; then
+  yazi_check="$(python3 - "$REAL_YAZI" "${ATW_REPO_ROOT}/config/yazi" <<'PYEOF'
+import fcntl, os, pty, select, shutil, signal, struct, sys, tempfile, termios, time
+yazi_bin, cfg_dir = sys.argv[1], sys.argv[2]
+tmp_home = tempfile.mkdtemp(prefix="atw-yazi-parse-")
+pid, fd = pty.fork()
+if pid == 0:
+    os.environ["YAZI_CONFIG_HOME"] = cfg_dir
+    os.environ["XDG_STATE_HOME"] = tmp_home
+    os.environ["XDG_CACHE_HOME"] = tmp_home
+    os.environ["HOME"] = tmp_home
+    os.environ["TERM"] = "xterm-256color"
+    os.execvp(yazi_bin, [yazi_bin, cfg_dir])
+fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
+buf = b""
+end = time.time() + 0.8
+while time.time() < end:
+    r, _, _ = select.select([fd], [], [], 0.05)
+    if r:
+        try:
+            chunk = os.read(fd, 65536)
+            if not chunk: break
+            buf += chunk
+            if b"\x1b[0c" in chunk or b"\x1b[c" in chunk:
+                os.write(fd, b"\x1b[?62;c")
+        except OSError:
+            break
+try:
+    os.write(fd, b"q")
+    time.sleep(0.1)
+    os.close(fd)
+except OSError:
+    pass
+try:
+    os.kill(pid, signal.SIGKILL)
+    os.waitpid(pid, 0)
+except OSError:
+    pass
+shutil.rmtree(tmp_home, ignore_errors=True)
+txt = buf.decode("utf-8", errors="replace")
+if "Failed to parse" in txt or "TOML parse error" in txt:
+    print("PARSE_ERROR")
+else:
+    print("OK")
+PYEOF
+)"
+  assert_eq "OK" "$yazi_check" "real Yazi parses bundled config/yazi/{yazi,keymap}.toml cleanly without errors"
+
+  # Also verify pressing Enter on a file in real Yazi 26.x passes the file path to `EDITOR="atw editor-open"`!
+  yazi_open_check="$(python3 - "$REAL_YAZI" "${ATW_REPO_ROOT}/config/yazi" <<'PYEOF'
+import fcntl, os, pty, select, shutil, signal, struct, sys, tempfile, termios, time
+yazi_bin, cfg_dir = sys.argv[1], sys.argv[2]
+d = tempfile.mkdtemp(prefix="atw-yazi-open-")
+target = os.path.join(d, "hello world.txt")
+open(target, "w").write("content\n")
+rec = os.path.join(d, "rec.sh")
+logf = os.path.join(d, "opened.log")
+open(rec, "w").write(f"#!/usr/bin/env bash\nprintf '%s|%s\\n' \"$1\" \"$2\" > '{logf}'\n")
+os.chmod(rec, 0o755)
+
+pid, fd = pty.fork()
+if pid == 0:
+    os.environ["YAZI_CONFIG_HOME"] = cfg_dir
+    os.environ["XDG_STATE_HOME"] = d
+    os.environ["XDG_CACHE_HOME"] = d
+    os.environ["HOME"] = d
+    os.environ["EDITOR"] = f"{rec} editor-open"
+    os.environ["TERM"] = "xterm-256color"
+    os.execvp(yazi_bin, [yazi_bin, target])
+fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
+end = time.time() + 0.8
+while time.time() < end:
+    r, _, _ = select.select([fd], [], [], 0.05)
+    if r:
+        try:
+            chunk = os.read(fd, 65536)
+            if not chunk: break
+            if b"\x1b[0c" in chunk or b"\x1b[c" in chunk:
+                os.write(fd, b"\x1b[?62;c")
+        except OSError:
+            break
+try:
+    os.write(fd, b"\r")
+    time.sleep(0.35)
+    os.write(fd, b"q")
+    time.sleep(0.1)
+    os.close(fd)
+except OSError:
+    pass
+try:
+    os.kill(pid, signal.SIGKILL)
+    os.waitpid(pid, 0)
+except OSError:
+    pass
+out = open(logf).read().strip() if os.path.exists(logf) else "MISSING"
+shutil.rmtree(d, ignore_errors=True)
+print("OPEN_OK" if out == f"editor-open|{target}" else f"BAD:{out}")
+PYEOF
+)"
+  assert_eq "OPEN_OK" "$yazi_open_check" "pressing Enter on a space-named file in real Yazi 26.x passes exact path to atw editor-open"
+fi
+
+# 8. Verify all pre-existing user dotfiles are byte-for-byte identical
 assert_eq "$sum_tmux_before" "$(file_checksum "${HOME}/.tmux.conf")" "~/.tmux.conf unchanged"
 assert_eq "$sum_yazi_before" "$(file_checksum "${XDG_CONFIG_HOME}/yazi/yazi.toml")" "~/.config/yazi/yazi.toml unchanged"
 assert_eq "$sum_nvim_before" "$(file_checksum "${XDG_CONFIG_HOME}/nvim/init.lua")" "~/.config/nvim/init.lua unchanged"

@@ -23,7 +23,8 @@ for suite in \
   "${TESTS_DIR}/test-launcher.sh" \
   "${TESTS_DIR}/test-sessions.sh" \
   "${TESTS_DIR}/test-config.sh" \
-  "${TESTS_DIR}/test-install.sh"; do
+  "${TESTS_DIR}/test-install.sh" \
+  "${TESTS_DIR}/test-real-tmux.sh"; do
   if ! bash "$suite"; then
     suite_failures=$((suite_failures + 1))
   fi

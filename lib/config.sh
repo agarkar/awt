@@ -67,6 +67,11 @@ atw_config_init_defaults() {
   ATW_CFG_KEY_NEW_AGENT="n"
   ATW_CFG_KEY_HELP="?"
   ATW_CFG_KEY_DETACH="d"
+  ATW_CFG_KEY_STOP="Q"
+
+  # Mouse defaults (session-scoped `mouse on` + status/border mouse bindings)
+  ATW_CFG_MOUSE_ENABLED="true"
+  ATW_CFG_MOUSE_SHORTCUTS="true"
 
   # Parse config.toml if it exists
   if [ -f "$ATW_CONFIG_FILE" ]; then
@@ -194,6 +199,10 @@ atw_config_apply_kv() {
     keybindings.new_agent)                  ATW_CFG_KEY_NEW_AGENT="$val" ;;
     keybindings.help)                       ATW_CFG_KEY_HELP="$val" ;;
     keybindings.detach)                     ATW_CFG_KEY_DETACH="$val" ;;
+    keybindings.stop_session)               ATW_CFG_KEY_STOP="$val" ;;
+
+    mouse.enabled|workspace.mouse)          ATW_CFG_MOUSE_ENABLED="$val" ;;
+    mouse.shortcuts)                        ATW_CFG_MOUSE_SHORTCUTS="$val" ;;
   esac
 }
 

@@ -32,13 +32,13 @@ atw_configure_session_statusbar() {
   t_bbg="${ATW_THEME_BADGE_BG:-$(atw_tmux show-options -gqv @atw_theme_badge_bg 2>/dev/null || true)}"
   t_bfg="${ATW_THEME_BADGE_FG:-$(atw_tmux show-options -gqv @atw_theme_badge_fg 2>/dev/null || true)}"
 
-  atw_tmux set-option -t "=${session}" -q status "on"
-  atw_tmux set-option -t "=${session}" -q status-interval "${ATW_CFG_STATUS_INTERVAL}"
-  atw_tmux set-option -t "=${session}" -q status-left-length "56"
-  atw_tmux set-option -t "=${session}" -q status-right-length "72"
-  atw_tmux set-option -t "=${session}" -q status-style "bg=${t_bg:-colour236},fg=${t_fg:-colour252}"
-  atw_tmux set-option -t "=${session}" -q window-status-format " #I:#W "
-  atw_tmux set-option -t "=${session}" -q window-status-current-format "#[bg=${t_acc:-colour39},fg=${t_acc_fg:-colour232},bold] #I:#W* #[default]"
+  atw_tmux set-option -t "$session" -q status "on"
+  atw_tmux set-option -t "$session" -q status-interval "${ATW_CFG_STATUS_INTERVAL}"
+  atw_tmux set-option -t "$session" -q status-left-length "56"
+  atw_tmux set-option -t "$session" -q status-right-length "88"
+  atw_tmux set-option -t "$session" -q status-style "bg=${t_bg:-colour236},fg=${t_fg:-colour252}"
+  atw_tmux set-option -t "$session" -q window-status-format " #I:#W "
+  atw_tmux set-option -t "$session" -q window-status-current-format "#[bg=${t_acc:-colour39},fg=${t_acc_fg:-colour232},bold] #I:#W* #[default]"
 
   local left_seg="#[bg=${t_bbg:-colour24},fg=${t_bfg:-colour255},bold] ATW #[default] #[bold]${project_name}#[default]"
   if [ "${ATW_CFG_STATUS_SHOW_WORKSPACE_ID}" = "true" ]; then
@@ -47,8 +47,11 @@ atw_configure_session_statusbar() {
     left_seg="${left_seg} "
   fi
 
-  atw_tmux set-option -t "=${session}" -q status-left "$left_seg"
-  atw_tmux set-option -t "=${session}" -q status-right "#(${q_atw} status-render right ${q_sess})"
+  # Clickable fullscreen expand `[⤢]` / restore `[⤡]` button rendered at far-right 5 columns
+  local zoom_badge='#{?window_zoomed_flag,#[bg=colour214]#[fg=colour232]#[bold] [⤡] #[default],#[bg=colour238]#[fg=colour255]#[bold] [⤢] #[default]}'
+
+  atw_tmux set-option -t "$session" -q status-left "$left_seg"
+  atw_tmux set-option -t "$session" -q status-right "#(${q_atw} status-render right ${q_sess})${zoom_badge}"
 }
 
 # Render dynamic status segment (`atw status-render <left|right> <session>`)
@@ -61,9 +64,9 @@ atw_cmd_status_render() {
   local wsid=""
 
   if [ -n "$session" ] && atw_has_cmd "$ATW_CFG_BIN_TMUX" && atw_session_exists "$session"; then
-    project_root="$(atw_tmux show-options -t "=${session}" -qv @atw_project_root 2>/dev/null || true)"
-    project_name="$(atw_tmux show-options -t "=${session}" -qv @atw_project_name 2>/dev/null || true)"
-    wsid="$(atw_tmux show-options -t "=${session}" -qv @atw_workspace_id 2>/dev/null || true)"
+    project_root="$(atw_tmux show-options -t "$session" -qv @atw_project_root 2>/dev/null || true)"
+    project_name="$(atw_tmux show-options -t "$session" -qv @atw_project_name 2>/dev/null || true)"
+    wsid="$(atw_tmux show-options -t "$session" -qv @atw_workspace_id 2>/dev/null || true)"
   fi
 
   if [ -z "$project_root" ]; then
@@ -104,7 +107,7 @@ atw_cmd_status_render() {
     fi
 
     local active_win=""
-    active_win="$(atw_tmux display-message -p -t "=${session}" '#{window_name}' 2>/dev/null || true)"
+    active_win="$(atw_tmux display-message -p -t "$session" '#{window_name}' 2>/dev/null || true)"
     if [ -n "$active_win" ]; then
       parts+=("win:${active_win}")
     fi
@@ -112,7 +115,7 @@ atw_cmd_status_render() {
 
   local joined=""
   local item
-  for item in "${parts[@]}"; do
+  for item in ${parts[@]+"${parts[@]}"}; do
     if [ -z "$joined" ]; then
       joined="$item"
     else

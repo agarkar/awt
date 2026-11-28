@@ -56,3 +56,10 @@ focus_shell = "s"
 new_agent = "n"
 help = "?"
 detach = "d"
+stop_session = "Q"
+
+[mouse]
+# Enable session-scoped tmux mouse support (click panes, drag borders, scroll wheel, click window tabs)
+enabled = true
+# Enable ATW status-bar & border mouse actions (click ATW badge for menu, click Git status for Lazygit, double-click border to zoom)
+shortcuts = true

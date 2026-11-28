@@ -22,7 +22,7 @@ atw_session_exists() {
 atw_is_managed_session() {
   local session="$1"
   local flag=""
-  flag="$(atw_tmux show-options -t "=${session}" -qv @atw_managed 2>/dev/null || true)"
+  flag="$(atw_tmux show-options -t "$session" -qv @atw_managed 2>/dev/null || true)"
   if [ "$flag" = "1" ]; then
     return 0
   fi
@@ -38,21 +38,21 @@ atw_nvim_socket_for_session() {
   printf '%s/%s.nvim.sock\n' "$(atw_runtime_dir)" "$session"
 }
 
-# List active ATW sessions as tab-separated lines:
-# session_name \t workspace_id \t attached_count \t windows_count \t project_root
+# List active ATW sessions as pipe-separated lines (non-whitespace delimiter prevents empty-field collapse):
+# session_name | workspace_id | attached_count | windows_count | project_root
 atw_list_managed_sessions_raw() {
   if ! atw_has_cmd "$ATW_CFG_BIN_TMUX"; then
     return 0
   fi
   local raw=""
-  raw="$(atw_tmux list-sessions -F '#{session_name}	#{@atw_managed}	#{@atw_workspace_id}	#{session_attached}	#{session_windows}	#{@atw_project_root}' 2>/dev/null || true)"
+  raw="$(atw_tmux list-sessions -F '#{session_name}|#{@atw_managed}|#{@atw_workspace_id}|#{session_attached}|#{session_windows}|#{@atw_project_root}' 2>/dev/null || true)"
   [ -n "$raw" ] || return 0
 
   local sname managed wsid attached wins proot
-  while IFS=$'\t' read -r sname managed wsid attached wins proot; do
+  while IFS='|' read -r sname managed wsid attached wins proot; do
     [ -n "$sname" ] || continue
     if [ "$managed" = "1" ] || case "$sname" in atw-*) true ;; *) false ;; esac; then
-      printf '%s\t%s\t%s\t%s\t%s\n' \
+      printf '%s|%s|%s|%s|%s\n' \
         "$sname" "${wsid:--}" "${attached:-0}" "${wins:-0}" "${proot:--}"
     fi
   done <<EOF
@@ -107,27 +107,33 @@ atw_resolve_existing_session() {
     fi
   fi
 
-  # 4. Workspace ID or unambiguous session substring match
-  local matches=()
+  # 4. Workspace ID or unambiguous session substring match (Bash 3.2 `set -u` safe)
+  local match_count=0
+  local first_match=""
+  local match_list=""
   local sname wsid attached wins proot
-  while IFS=$'\t' read -r sname wsid attached wins proot; do
+  while IFS='|' read -r sname wsid attached wins proot; do
     [ -n "$sname" ] || continue
     if [ "$wsid" = "$query" ]; then
       printf '%s\n' "$sname"
       return 0
     fi
     case "$sname" in
-      *"$query"*) matches+=("$sname") ;;
+      *"$query"*)
+        match_count=$((match_count + 1))
+        [ -n "$first_match" ] || first_match="$sname"
+        match_list="${match_list:+$match_list }${sname}"
+        ;;
     esac
   done <<EOF
 $(atw_list_managed_sessions_raw)
 EOF
 
-  if [ "${#matches[@]}" -eq 1 ]; then
-    printf '%s\n' "${matches[0]}"
+  if [ "$match_count" -eq 1 ]; then
+    printf '%s\n' "$first_match"
     return 0
-  elif [ "${#matches[@]}" -gt 1 ]; then
-    atw_err "Ambiguous workspace '${query}'; matches: ${matches[*]}"
+  elif [ "$match_count" -gt 1 ]; then
+    atw_err "Ambiguous workspace '${query}'; matches: ${match_list}"
     return 1
   fi
 
@@ -155,33 +161,66 @@ atw_connect_session() {
   fi
 }
 
-# Find pane ID (`%N`) and window ID (`@N`) matching `@atw_role=<role>` in a session
+# Find window ID (`@N`) and pane ID (`%N`) matching `@atw_role=<role>` in a session.
+# Uses `|` delimiter so empty tmux user options never collapse fields in `read`.
 atw_find_role_target() {
   local session="$1"
   local wanted_role="$2"
   local panes=""
-  panes="$(atw_tmux list-panes -s -t "=${session}" -F '#{window_id}	#{pane_id}	#{@atw_role}	#{window_name}' 2>/dev/null || true)"
+  panes="$(atw_tmux list-panes -s -t "$session" -F '#{window_id}|#{pane_id}|#{@atw_role}|#{@atw_primary_agent}|#{window_name}|#{pane_current_command}' 2>/dev/null || true)"
   [ -n "$panes" ] || return 1
 
-  local wid pid role wname
-  while IFS=$'\t' read -r wid pid role wname; do
+  local wid pid role primary wname pcmd
+  local first_role_match=""
+
+  # 1. Exact `@atw_role` match (for `agent`, prefer `@atw_primary_agent == 1`)
+  while IFS='|' read -r wid pid role primary wname pcmd; do
     if [ "$role" = "$wanted_role" ]; then
-      printf '%s\t%s\n' "$wid" "$pid"
+      if [ "$wanted_role" = "agent" ] && [ "$primary" = "1" ]; then
+        printf '%s|%s\n' "$wid" "$pid"
+        return 0
+      fi
+      if [ -z "$first_role_match" ]; then
+        first_role_match="${wid}|${pid}"
+      fi
+    fi
+  done <<EOF
+$panes
+EOF
+
+  if [ -n "$first_role_match" ]; then
+    printf '%s\n' "$first_role_match"
+    return 0
+  fi
+
+  # 2. Fallback by window name if user manually created/renamed a window
+  while IFS='|' read -r wid pid role primary wname pcmd; do
+    if [ "$wname" = "$wanted_role" ]; then
+      printf '%s|%s\n' "$wid" "$pid"
       return 0
     fi
   done <<EOF
 $panes
 EOF
 
-  # Fallback by window name if user manually recreated panes
-  while IFS=$'\t' read -r wid pid role wname; do
-    if [ "$wname" = "$wanted_role" ]; then
-      printf '%s\t%s\n' "$wid" "$pid"
-      return 0
-    fi
-  done <<EOF
+  # 3. Fallback by active foreground process if user manually launched the tool in an untagged pane
+  local expected_proc=""
+  case "$wanted_role" in
+    agent)  expected_proc="agy" ;;
+    git)    expected_proc="lazygit" ;;
+    files)  expected_proc="yazi" ;;
+    editor) expected_proc="nvim" ;;
+  esac
+  if [ -n "$expected_proc" ]; then
+    while IFS='|' read -r wid pid role primary wname pcmd; do
+      if [ "$pcmd" = "$expected_proc" ]; then
+        printf '%s|%s\n' "$wid" "$pid"
+        return 0
+      fi
+    done <<EOF
 $panes
 EOF
+  fi
 
   return 1
 }
@@ -195,9 +234,15 @@ atw_focus_role_in_session() {
     atw_err "Could not locate '${role}' pane/window in workspace '${session}'."
     return 1
   fi
-  local wid="${target%%	*}"
-  local pid="${target#*	}"
+  local wid="${target%%|*}"
+  local pid="${target#*|}"
   atw_tmux select-window -t "$wid"
+  # If target window is currently zoomed on another pane, unzoom first so target pane is visible
+  local zoomed_and_other=""
+  zoomed_and_other="$(atw_tmux display-message -p -t "$wid" '#{window_zoomed_flag}|#{pane_id}' 2>/dev/null || true)"
+  if [ "${zoomed_and_other%%|*}" = "1" ] && [ "${zoomed_and_other#*|}" != "$pid" ]; then
+    atw_tmux resize-pane -Z -t "$wid" 2>/dev/null || true
+  fi
   atw_tmux select-pane -t "$pid"
   return 0
 }
@@ -241,7 +286,7 @@ atw_cmd_list() {
   printf '%-28s %-10s %-10s %-8s %s\n' "-------" "--" "-----" "-------" "-------"
 
   local sname wsid attached wins proot state
-  while IFS=$'\t' read -r sname wsid attached wins proot; do
+  while IFS='|' read -r sname wsid attached wins proot; do
     [ -n "$sname" ] || continue
     if [ "${attached:-0}" -gt 0 ] 2>/dev/null; then
       state="attached"
@@ -289,12 +334,12 @@ atw_cmd_attach() {
       local count
       count="$(printf '%s\n' "$rows" | grep -c '^' || echo 0)"
       if [ "$count" -eq 1 ]; then
-        session="${rows%%	*}"
+        session="${rows%%|*}"
       elif atw_has_cmd "$ATW_CFG_BIN_FZF" && [ -t 0 ]; then
         local picked=""
-        picked="$(printf '%s\n' "$rows" | "$ATW_CFG_BIN_FZF" --prompt="ATW workspace> " --with-nth=1,2,5 || true)"
+        picked="$(printf '%s\n' "$rows" | "$ATW_CFG_BIN_FZF" --delimiter='|' --prompt="ATW workspace> " --with-nth=1,2,5 || true)"
         [ -n "$picked" ] || return 0
-        session="${picked%%	*}"
+        session="${picked%%|*}"
       else
         atw_err "Multiple ATW workspaces are running; specify one:"
         atw_cmd_list >&2
@@ -340,7 +385,7 @@ atw_cmd_stop() {
   fi
 
   local proot=""
-  proot="$(atw_tmux show-options -t "=${session}" -qv @atw_project_root 2>/dev/null || true)"
+  proot="$(atw_tmux show-options -t "$session" -qv @atw_project_root 2>/dev/null || true)"
 
   if [ "$assume_yes" -eq 1 ]; then
     ATW_ASSUME_YES=1

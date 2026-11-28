@@ -15,15 +15,15 @@ atw_has_cmd() {
 # Extract single-line version summary for a tool without hanging
 atw_tool_version() {
   local bin="$1"
-  local flag="${2:---version}"
   if ! atw_has_cmd "$bin"; then
     printf 'not installed'
     return 1
   fi
-  local out=""
-  out="$("$bin" "$flag" 2>&1 | head -n 1 | tr -d '\r' || true)"
-  if [ -z "$out" ]; then
-    out="$("$bin" -V 2>&1 | head -n 1 | tr -d '\r' || true)"
+  local raw="" out=""
+  if raw="$("$bin" --version 2>&1)"; then
+    out="$(printf '%s\n' "$raw" | head -n 1 | tr -d '\r')"
+  elif raw="$("$bin" -V 2>&1)"; then
+    out="$(printf '%s\n' "$raw" | head -n 1 | tr -d '\r')"
   fi
   printf '%s' "${out:-unknown}"
 }

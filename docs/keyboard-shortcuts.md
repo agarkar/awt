@@ -14,8 +14,28 @@ All ATW shortcuts use your configured `tmux` **Prefix** key (`Ctrl+b` by default
 | `Prefix + n` | Open an additional `agy` agent window | `new_agent` |
 | `Prefix + ?` | Show ATW keyboard shortcut popup / summary | `help` |
 | `Prefix + d` | Detach client (workspace keeps running) | `detach` |
+| `Prefix + Q` | Stop current ATW workspace (interactive `y/n` confirmation) | `stop_session` |
 
 Standard `tmux` window/pane navigation (`Prefix + 0..9`, `Prefix + w`, `Prefix + z` to zoom/unzoom a pane full-screen) also works normally.
+
+---
+
+## 1b. ATW Mouse Controls
+
+Session-scoped mouse mode (`[mouse] enabled = true`) is enabled automatically for ATW sessions while leaving non-ATW `tmux` sessions unchanged:
+
+| Mouse Action | Behavior |
+|---|---|
+| Left-click `[⤢]` / `[⤡]` icon (status bar far-right) | Fullscreen expand active pane (`[⤢]`) and click again (`[⤡]`) to restore split panes |
+| Left-click any pane | Focus pane and pass click into `agy`, `yazi`, `lazygit`, or `nvim` |
+| Drag pane border | Resize split panes |
+| Double-click pane border | Zoom / unzoom active pane (`resize-pane -Z`) |
+| Left-click window name on status bar | Switch window (`workspace`, `editor`, `shell`) |
+| Mouse wheel inside pane | Scroll TUI or enter `tmux` scrollback (`copy-mode -e`) in shell panes |
+| Mouse wheel on status bar | Switch previous / next window |
+| Left-click or right-click `[ATW <project>]` left badge | Open interactive ATW Workspace Menu (`display-menu`) |
+| Middle-click `[ATW <project>]` left badge | Jump directly to primary Antigravity (`agy`) pane |
+| Left-click right status (`git:<branch>`) | Focus Lazygit review pane |
 
 ---
 

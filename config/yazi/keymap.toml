@@ -1,13 +1,12 @@
+#:schema https://yazi-rs.github.io/schemas/keymap.json
 # Antigravity Terminal Workspace — Yazi Keymap Additions
 # Preserves standard Yazi navigation (`j`/`k`/`h`/`l`, `.` toggle hidden, `cc` copy path)
 # and adds quick Neovim open (`e`) and path copy (`Y`) shortcuts.
 
-"$schema" = "https://yazi-rs.github.io/schemas/keymap.json"
-
 [mgr]
 prepend_keymap = [
-  { on = [ "e" ], run = "open", desc = "Open selected file in ATW Neovim window" },
-  { on = [ "Y" ], run = "copy path", desc = "Copy absolute file path to clipboard" },
+  { on = "e", run = "open", desc = "Open selected file in ATW Neovim window" },
+  { on = "Y", run = "copy path", desc = "Copy absolute file path to clipboard" },
   { on = [ "c", "p" ], run = "copy path", desc = "Copy absolute file path" },
   { on = [ "c", "r" ], run = "copy name_without_ext", desc = "Copy file stem" }
 ]

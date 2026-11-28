@@ -142,6 +142,7 @@ atw_build_editor_window_cmd() {
 # Check whether user explicitly bound a key in ~/.tmux.conf or ~/.config/tmux/tmux.conf
 atw_user_tmux_conf_binds_key() {
   local key="$1"
+  local table="${2:-prefix}"
   local escaped_key="$key"
   case "$key" in
     \?) escaped_key='\?' ;;
@@ -150,17 +151,44 @@ atw_user_tmux_conf_binds_key() {
   local cfg
   for cfg in "${HOME}/.tmux.conf" "${XDG_CONFIG_HOME:-${HOME}/.config}/tmux/tmux.conf"; do
     if [ -f "$cfg" ]; then
-      if grep -Eq "^[[:space:]]*bind(-key)?([[:space:]]+-r)?([[:space:]]+-T[[:space:]]+prefix)?[[:space:]]+['\"]?${escaped_key}['\"]?([[:space:]]|$)" "$cfg" 2>/dev/null; then
-        return 0
+      if [ "$table" = "root" ]; then
+        if grep -Eq "^[[:space:]]*bind(-key)?([[:space:]]+-n|[[:space:]]+-T[[:space:]]+root)[[:space:]]+['\"]?${escaped_key}['\"]?([[:space:]]|$)" "$cfg" 2>/dev/null; then
+          return 0
+        fi
+      else
+        if grep -Eq "^[[:space:]]*bind(-key)?([[:space:]]+-r)?([[:space:]]+-T[[:space:]]+prefix)?[[:space:]]+['\"]?${escaped_key}['\"]?([[:space:]]|$)" "$cfg" 2>/dev/null; then
+          return 0
+        fi
       fi
     fi
   done
   return 1
 }
 
+# Register one ATW root-table mouse binding safely (gated to ATW sessions; preserves non-ATW behavior)
+atw_bind_mouse_key() {
+  local key="$1"
+  local atw_action="$2"
+  local non_atw_fallback="${3:-}"
+
+  [ -n "$key" ] || return 0
+
+  if [ "${ATW_CFG_RESPECT_EXISTING_KEYS}" = "true" ] && atw_user_tmux_conf_binds_key "$key" "root"; then
+    atw_warn "Skipping mouse binding '${key}' (already customized in user's tmux config)."
+    return 0
+  fi
+
+  local cond='#{||:#{==:#{@atw_managed},1},#{m:atw-*,#{session_name}}}'
+  if [ -n "$non_atw_fallback" ]; then
+    atw_tmux bind-key -T root "$key" if-shell -F "$cond" "$atw_action" "$non_atw_fallback"
+  else
+    atw_tmux bind-key -T root "$key" if-shell -F "$cond" "$atw_action"
+  fi
+}
+
 # Register one ATW prefix keybinding safely:
 # - Checks ~/.tmux.conf for user conflicts when `respect_existing = true`
-# - Uses `if-shell` gated on `@atw_managed == 1` so non-ATW tmux sessions keep stock behavior!
+# - Uses `if-shell -F` gated on `@atw_managed == 1` OR `atw-*` session name so non-ATW tmux sessions keep stock behavior!
 atw_bind_prefix_key() {
   local key="$1"
   local atw_action="$2"
@@ -173,10 +201,11 @@ atw_bind_prefix_key() {
     return 0
   fi
 
+  local cond='#{||:#{==:#{@atw_managed},1},#{m:atw-*,#{session_name}}}'
   if [ -n "$non_atw_fallback" ]; then
-    atw_tmux bind-key -T prefix "$key" if-shell -F '#{==:#{@atw_managed},1}' "$atw_action" "$non_atw_fallback"
+    atw_tmux bind-key -T prefix "$key" if-shell -F "$cond" "$atw_action" "$non_atw_fallback"
   else
-    atw_tmux bind-key -T prefix "$key" if-shell -F '#{==:#{@atw_managed},1}' "$atw_action" ""
+    atw_tmux bind-key -T prefix "$key" if-shell -F "$cond" "$atw_action"
   fi
 }
 
@@ -189,13 +218,13 @@ atw_apply_tmux_session_config() {
   local wsid
   wsid="$(atw_workspace_id_for_path "$project_root")"
 
-  # Tag session metadata (never modifies ~/.tmux.conf or global options)
-  atw_tmux set-option -t "=${session}" -q @atw_managed "1"
-  atw_tmux set-option -t "=${session}" -q @atw_project_root "$project_root"
-  atw_tmux set-option -t "=${session}" -q @atw_project_name "$project_name"
-  atw_tmux set-option -t "=${session}" -q @atw_workspace_id "$wsid"
-  atw_tmux set-environment -t "=${session}" ATW_SESSION "$session"
-  atw_tmux set-environment -t "=${session}" ATW_PROJECT_ROOT "$project_root"
+  # Tag session metadata (note: tmux set-option takes `-t <session>` without `=`; `=name` fails on set-option in tmux 3.3+)
+  atw_tmux set-option -t "$session" -q @atw_managed "1"
+  atw_tmux set-option -t "$session" -q @atw_project_root "$project_root"
+  atw_tmux set-option -t "$session" -q @atw_project_name "$project_name"
+  atw_tmux set-option -t "$session" -q @atw_workspace_id "$wsid"
+  atw_tmux set-environment -t "$session" ATW_SESSION "$session"
+  atw_tmux set-environment -t "$session" ATW_PROJECT_ROOT "$project_root"
 
   # Source optional ATW tmux.conf (user override in ~/.config/atw/tmux.conf, else bundled config/tmux.conf)
   local atw_tmux_conf="${ATW_CONFIG_DIR}/tmux.conf"
@@ -213,25 +242,52 @@ atw_apply_tmux_session_config() {
     fi
   fi
 
+  # Apply session-scoped mouse mode (never alters global `mouse` for non-ATW sessions)
+  if [ "${ATW_CFG_MOUSE_ENABLED}" = "true" ]; then
+    atw_tmux set-option -t "$session" -q mouse "on"
+  elif [ "${ATW_CFG_MOUSE_ENABLED}" = "false" ]; then
+    atw_tmux set-option -t "$session" -q mouse "off"
+  fi
+
   # Apply session-scoped status bar (Phase 4) if enabled
   if declare -F atw_configure_session_statusbar >/dev/null 2>&1; then
     atw_configure_session_statusbar "$session" "$project_root" "$project_name" "$wsid"
   fi
 
-  # Configure conflict-checked Prefix keybindings (gated to @atw_managed==1 sessions)
+  local q_atw
+  q_atw="$(atw_shell_quote "$ATW_BIN")"
+
+  # Configure conflict-checked Prefix keybindings (gated to ATW sessions)
   if [ "${ATW_CFG_KEYS_ENABLED}" = "true" ]; then
-    local q_atw
-    q_atw="$(atw_shell_quote "$ATW_BIN")"
-    atw_bind_prefix_key "$ATW_CFG_KEY_AGENT"     "run-shell \"${q_atw} focus-pane agent '#{session_name}'\"" ""
-    atw_bind_prefix_key "$ATW_CFG_KEY_FILES"     "run-shell \"${q_atw} focus-pane files '#{session_name}'\"" "command-prompt \"find-window -Z -- '%%'\""
-    atw_bind_prefix_key "$ATW_CFG_KEY_GIT"       "run-shell \"${q_atw} focus-pane git '#{session_name}'\"" ""
-    atw_bind_prefix_key "$ATW_CFG_KEY_EDITOR"    "run-shell \"${q_atw} focus-pane editor '#{session_name}'\"" ""
-    atw_bind_prefix_key "$ATW_CFG_KEY_SHELL"     "run-shell \"${q_atw} focus-pane shell '#{session_name}'\"" "choose-tree -Zs"
-    atw_bind_prefix_key "$ATW_CFG_KEY_NEW_AGENT" "run-shell \"${q_atw} new-agent-window '#{session_name}'\"" "next-window"
-    atw_bind_prefix_key "$ATW_CFG_KEY_HELP"      "display-popup -E -w 76 -h 20 \"${q_atw} help keys | less -R\" ; display-message \"ATW keys: Prefix + a(gent) f(iles) g(it) e(ditor) s(hell) n(ew-agent) d(etach)\"" "list-keys"
+    atw_bind_prefix_key "$ATW_CFG_KEY_AGENT"     "run-shell -b \"${q_atw} focus-pane agent '#{session_name}'\"" ""
+    atw_bind_prefix_key "$ATW_CFG_KEY_FILES"     "run-shell -b \"${q_atw} focus-pane files '#{session_name}'\"" "command-prompt \"find-window -Z -- '%%'\""
+    atw_bind_prefix_key "$ATW_CFG_KEY_GIT"       "run-shell -b \"${q_atw} focus-pane git '#{session_name}'\"" ""
+    atw_bind_prefix_key "$ATW_CFG_KEY_EDITOR"    "run-shell -b \"${q_atw} focus-pane editor '#{session_name}'\"" ""
+    atw_bind_prefix_key "$ATW_CFG_KEY_SHELL"     "run-shell -b \"${q_atw} focus-pane shell '#{session_name}'\"" "choose-tree -Zs"
+    atw_bind_prefix_key "$ATW_CFG_KEY_NEW_AGENT" "run-shell -b \"${q_atw} new-agent-window '#{session_name}'\"" "next-window"
+    atw_bind_prefix_key "$ATW_CFG_KEY_HELP"      "display-popup -E -w 78 -h 24 \"${q_atw} help keys; printf '\\nPress Enter to close...'; read -r _\"" "list-keys"
+    atw_bind_prefix_key "$ATW_CFG_KEY_STOP"      "confirm-before -p \"Stop ATW workspace '#{session_name}'? (y/n)\" \"run-shell '${ATW_BIN} stop #{session_name} --yes'\"" ""
     if [ "$ATW_CFG_KEY_DETACH" != "d" ]; then
       atw_bind_prefix_key "$ATW_CFG_KEY_DETACH" "detach-client" ""
     fi
+  fi
+
+  # Configure conflict-checked Mouse bindings (gated to ATW sessions)
+  if [ "${ATW_CFG_MOUSE_ENABLED}" = "true" ] && [ "${ATW_CFG_MOUSE_SHORTCUTS}" = "true" ]; then
+    # Click `[ ATW <project> ]` left status badge -> open ATW Workspace Quick Menu
+    atw_bind_mouse_key "MouseDown1StatusLeft"  "run-shell -b \"${q_atw} menu '#{session_name}'\"" ""
+    # Middle-click `[ ATW <project> ]` left status badge -> instant 1-click jump to primary Antigravity agent
+    atw_bind_mouse_key "MouseDown2StatusLeft"  "run-shell -b \"${q_atw} focus-pane agent '#{session_name}'\"" ""
+    # Right-click left or right status bar -> open ATW Workspace Quick Menu
+    atw_bind_mouse_key "MouseDown3StatusLeft"  "run-shell -b \"${q_atw} menu '#{session_name}'\"" "switch-client -n"
+    atw_bind_mouse_key "MouseDown3StatusRight" "run-shell -b \"${q_atw} menu '#{session_name}'\"" ""
+    # Click right status bar: rightmost `[⤢]` / `[⤡]` icon toggles fullscreen zoom; left of icon focuses Lazygit
+    local right_click_action="if-shell -F '#{e|>=:#{mouse_x},#{e|-:#{client_width},6}}' 'resize-pane -Z' \"run-shell -b \\\"${q_atw} focus-pane git '#{session_name}'\\\"\""
+    atw_bind_mouse_key "MouseDown1StatusRight"   "$right_click_action" ""
+    atw_bind_mouse_key "SecondClick1StatusRight" "if-shell -F '#{e|>=:#{mouse_x},#{e|-:#{client_width},6}}' 'resize-pane -Z'" ""
+    atw_bind_mouse_key "DoubleClick1StatusRight" "if-shell -F '#{e|>=:#{mouse_x},#{e|-:#{client_width},6}}' 'resize-pane -Z'" ""
+    # Double-click any pane divider border -> toggle full-screen pane zoom
+    atw_bind_mouse_key "DoubleClick1Border"    "resize-pane -Z" ""
   fi
 }
 
@@ -289,23 +345,23 @@ atw_create_workspace_session() {
       atw_tmux set-option -p -t "$git_pane" -q @atw_role "git"
     else
       local git_win_pane
-      git_win_pane="$(atw_tmux new-window -d -P -F '#{pane_id}' -t "=${session}" -n "git" -c "$project_root" "$git_cmd")"
+      git_win_pane="$(atw_tmux new-window -d -P -F '#{pane_id}' -t "${session}:" -n "git" -c "$project_root" "$git_cmd")"
       atw_tmux set-option -p -t "$git_win_pane" -q @atw_role "git"
     fi
 
     local files_win_pane
-    files_win_pane="$(atw_tmux new-window -d -P -F '#{pane_id}' -t "=${session}" -n "files" -c "$project_root" "$files_cmd")"
+    files_win_pane="$(atw_tmux new-window -d -P -F '#{pane_id}' -t "${session}:" -n "files" -c "$project_root" "$files_cmd")"
     atw_tmux set-option -p -t "$files_win_pane" -q @atw_role "files"
   fi
 
   # Window 2: editor (full-screen Neovim)
   local editor_pane
-  editor_pane="$(atw_tmux new-window -d -P -F '#{pane_id}' -t "=${session}" -n "editor" -c "$project_root" "$editor_cmd")"
+  editor_pane="$(atw_tmux new-window -d -P -F '#{pane_id}' -t "${session}:" -n "editor" -c "$project_root" "$editor_cmd")"
   atw_tmux set-option -p -t "$editor_pane" -q @atw_role "editor"
 
   # Window 3: shell (build/test/debug terminal)
   local shell_pane
-  shell_pane="$(atw_tmux new-window -d -P -F '#{pane_id}' -t "=${session}" -n "shell" -c "$project_root" "$shell_cmd")"
+  shell_pane="$(atw_tmux new-window -d -P -F '#{pane_id}' -t "${session}:" -n "shell" -c "$project_root" "$shell_cmd")"
   atw_tmux set-option -p -t "$shell_pane" -q @atw_role "shell"
 
   # Configure status bar & keybindings for this session
@@ -320,15 +376,23 @@ atw_create_workspace_session() {
 # when supported; falls back cleanly to a standalone editor instance without simulated keystrokes.
 atw_cmd_editor_open() {
   if [ $# -eq 0 ]; then
-    atw_die "Usage: atw editor-open <file>"
+    atw_die "Usage: atw editor-open <file...>"
   fi
 
-  local file_arg="$1"
-  local canon_file=""
-  if [ -d "$(atw_expand_tilde "$file_arg")" ]; then
-    canon_file="$(atw_canonical_dir "$file_arg")"
-  else
-    canon_file="$(atw_canonical_file "$file_arg" 2>/dev/null || printf '%s' "$file_arg")"
+  local canon_files=()
+  local arg cf
+  for arg in "$@"; do
+    [ -n "$arg" ] || continue
+    if [ -d "$(atw_expand_tilde "$arg")" ]; then
+      cf="$(atw_canonical_dir "$arg")"
+    else
+      cf="$(atw_canonical_file "$arg" 2>/dev/null || printf '%s' "$arg")"
+    fi
+    canon_files+=("$cf")
+  done
+
+  if [ "${#canon_files[@]}" -eq 0 ]; then
+    return 0
   fi
 
   local session="${ATW_SESSION:-}"
@@ -340,22 +404,45 @@ atw_cmd_editor_open() {
     local sock
     sock="$(atw_nvim_socket_for_session "$session")"
     if [ -S "$sock" ]; then
-      if "$ATW_CFG_BIN_NVIM" --server "$sock" --remote "$canon_file" >/dev/null 2>&1; then
-        if atw_has_cmd "$ATW_CFG_BIN_TMUX" && atw_session_exists "$session"; then
-          atw_focus_role_in_session "$session" "editor" >/dev/null 2>&1 || true
+      # Probe socket liveness with `--headless --remote-expr` first so a stale socket never hangs locally
+      if "$ATW_CFG_BIN_NVIM" --headless --server "$sock" --remote-expr "1" >/dev/null 2>&1; then
+        if "$ATW_CFG_BIN_NVIM" --server "$sock" --remote "${canon_files[@]}" >/dev/null 2>&1; then
+          if atw_has_cmd "$ATW_CFG_BIN_TMUX" && atw_session_exists "$session"; then
+            atw_focus_role_in_session "$session" "editor" >/dev/null 2>&1 || true
+          fi
+          return 0
         fi
-        return 0
+      else
+        rm -f "$sock" 2>/dev/null || true
       fi
     fi
   fi
 
-  # Fallback: open directly in a new editor instance
+  # Fallback: if inside an ATW tmux session whose Neovim server was closed, open in a full-screen editor window
   local ed=""
-  if ed="$(atw_resolve_editor)"; then
-    "$ed" "$canon_file"
-  else
-    atw_die "No editor found (install neovim or set EDITOR)."
+  ed="$(atw_resolve_editor)" || atw_die "No editor found (install neovim or set EDITOR)."
+
+  if [ -n "$session" ] && atw_has_cmd "$ATW_CFG_BIN_TMUX" && atw_session_exists "$session" && [ -n "${TMUX:-}" ]; then
+    local q_ed cmd_str f
+    q_ed="$(atw_shell_quote "$ed")"
+    cmd_str="$q_ed"
+    if [ "$(basename -- "$ed")" = "nvim" ] && atw_nvim_supports_remote; then
+      local new_sock
+      new_sock="$(atw_nvim_socket_for_session "$session")"
+      rm -f "$new_sock" 2>/dev/null || true
+      cmd_str="${cmd_str} --listen $(atw_shell_quote "$new_sock")"
+    fi
+    for f in "${canon_files[@]}"; do
+      cmd_str="${cmd_str} $(atw_shell_quote "$f")"
+    done
+    cmd_str="${cmd_str}; exec $(atw_shell_quote "$ATW_CFG_SHELL")"
+    local epane
+    epane="$(atw_tmux new-window -P -F '#{pane_id}' -t "${session}:" -n "editor" -c "$(dirname -- "${canon_files[0]}")" "$cmd_str")"
+    atw_tmux set-option -p -t "$epane" -q @atw_role "editor"
+    return 0
   fi
+
+  "$ed" "${canon_files[@]}"
 }
 
 # `atw open [path] [--detach]`
@@ -399,6 +486,7 @@ atw_cmd_open() {
 
   if atw_session_exists "$session"; then
     atw_info "Reconnecting to existing workspace '${session}' (${project_root})..."
+    atw_apply_tmux_session_config "$session" "$project_root"
     atw_connect_session "$session" "$detach_only"
     return 0
   fi
@@ -406,4 +494,74 @@ atw_cmd_open() {
   atw_info "Creating workspace '${session}' for ${project_root}..."
   atw_create_workspace_session "$session" "$project_root"
   atw_connect_session "$session" "$detach_only"
+}
+
+# `atw reload [session|path]` — re-apply ATW keybindings, metadata, and status bar to running workspace(s)
+atw_cmd_reload() {
+  local query="${1:-}"
+  if [ "$query" = "-h" ] || [ "$query" = "--help" ]; then
+    printf 'Usage: atw reload [session|project-path]\n'
+    return 0
+  fi
+  atw_require_tmux || exit 1
+
+  local session=""
+  if session="$(atw_resolve_existing_session "$query" 2>/dev/null)"; then
+    local project_root=""
+    project_root="$(atw_tmux show-options -t "$session" -qv @atw_project_root 2>/dev/null || true)"
+    if [ -z "$project_root" ]; then
+      project_root="$(atw_tmux list-panes -s -t "$session" -F '#{pane_current_path}' 2>/dev/null | head -n 1 || pwd -P)"
+    fi
+    atw_apply_tmux_session_config "$session" "$project_root"
+    atw_ok "Reloaded ATW keybindings and status bar for '${session}'."
+    return 0
+  fi
+
+  if [ -z "$query" ]; then
+    local rows=""
+    rows="$(atw_list_managed_sessions_raw)"
+    if [ -n "$rows" ]; then
+      local sname wsid attached wins proot
+      while IFS='|' read -r sname wsid attached wins proot; do
+        [ -n "$sname" ] || continue
+        if [ -z "$proot" ] || [ "$proot" = "-" ]; then
+          proot="$(atw_tmux list-panes -s -t "$sname" -F '#{pane_current_path}' 2>/dev/null | head -n 1 || pwd -P)"
+        fi
+        atw_apply_tmux_session_config "$sname" "$proot"
+        atw_ok "Reloaded ATW keybindings and status bar for '${sname}'."
+      done <<EOF
+$rows
+EOF
+      return 0
+    fi
+  fi
+
+  atw_die "No active ATW workspace found${query:+ matching '${query}'}."
+}
+
+# `atw menu [session]` — open interactive tmux context menu at mouse/status position
+atw_cmd_menu() {
+  local session="${1:-}"
+  atw_require_tmux || exit 1
+  if [ -z "$session" ]; then
+    session="$(atw_resolve_existing_session "")" || atw_die "No active ATW workspace found."
+  fi
+
+  local q_atw q_sess
+  q_atw="$(atw_shell_quote "$ATW_BIN")"
+  q_sess="$(atw_shell_quote "$session")"
+
+  atw_tmux display-menu -T "#[align=centre,bold] ATW Workspace " -x M -y W \
+    "Focus Agent (agy)"       "${ATW_CFG_KEY_AGENT}"     "run-shell -b \"${q_atw} focus-pane agent ${q_sess}\"" \
+    "Focus Files (Yazi)"      "${ATW_CFG_KEY_FILES}"     "run-shell -b \"${q_atw} focus-pane files ${q_sess}\"" \
+    "Focus Git (Lazygit)"     "${ATW_CFG_KEY_GIT}"       "run-shell -b \"${q_atw} focus-pane git ${q_sess}\"" \
+    "Editor Window (Neovim)"  "${ATW_CFG_KEY_EDITOR}"    "run-shell -b \"${q_atw} focus-pane editor ${q_sess}\"" \
+    "Shell Window"            "${ATW_CFG_KEY_SHELL}"     "run-shell -b \"${q_atw} focus-pane shell ${q_sess}\"" \
+    "" \
+    "Toggle Pane Zoom"        "z"                        "resize-pane -Z" \
+    "New Agent Window"        "${ATW_CFG_KEY_NEW_AGENT}" "run-shell -b \"${q_atw} new-agent-window ${q_sess}\"" \
+    "Shortcuts Help"          "?"                        "display-popup -E -w 78 -h 24 \"${q_atw} help keys; printf '\\nPress Enter to close...'; read -r _\"" \
+    "" \
+    "Detach Workspace"        "${ATW_CFG_KEY_DETACH}"    "detach-client" \
+    "Stop Workspace..."       "${ATW_CFG_KEY_STOP}"      "confirm-before -p \"Stop ATW workspace '${session}'? (y/n)\" \"run-shell '${ATW_BIN} stop ${session} --yes'\""
 }

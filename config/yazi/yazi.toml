@@ -1,7 +1,6 @@
+#:schema https://yazi-rs.github.io/schemas/yazi.json
 # Antigravity Terminal Workspace — Yazi File Explorer Configuration
 # Used ONLY when the user does not already have ~/.config/yazi configured.
-
-"$schema" = "https://yazi-rs.github.io/schemas/yazi.json"
 
 [mgr]
 ratio          = [0, 3, 5]
@@ -19,15 +18,14 @@ max_width  = 1000
 max_height = 1000
 
 [opener]
+# Supports both Yazi >= 26.x (`%s` placeholder) and older Yazi (`"$@"` positional args)
 edit = [
-  { run = '${EDITOR:-nvim} "$@"', desc = "Open in ATW Neovim editor", block = true, for = "unix" }
+  { run = 'if [ "$#" -gt 0 ]; then ${EDITOR:-nvim} "$@"; else ${EDITOR:-nvim} %s; fi', desc = "Open in ATW Neovim editor", block = true, for = "unix" }
 ]
 
 [open]
 prepend_rules = [
   { mime = "text/*", use = "edit" },
-  { mime = "application/json", use = "edit" },
-  { mime = "application/toml", use = "edit" },
-  { mime = "application/x-yaml", use = "edit" },
-  { mime = "application/javascript", use = "edit" }
+  { mime = "inode/x-empty", use = "edit" },
+  { mime = "application/{json,ndjson,toml,xml,javascript,x-yaml,yaml,x-shellscript,x-sh}", use = "edit" }
 ]

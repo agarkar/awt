@@ -85,6 +85,23 @@ Uses your existing `tmux` Prefix (default `Ctrl+b`), active only inside ATW sess
 | `Prefix + n` | Spawn a new secondary `agy` agent window |
 | `Prefix + ?` | Open ATW keyboard shortcut popup |
 | `Prefix + d` | Detach from workspace (processes continue running) |
+| `Prefix + Q` | Stop current ATW workspace session (interactive `y/n` confirmation) |
+
+## Mouse Navigation
+
+Enabled automatically on ATW sessions (without altering global `tmux` mouse settings on non-ATW sessions):
+
+| Mouse Action | Behavior |
+|---|---|
+| Left-click `[⤢]` / `[⤡]` icon (status bar right) | Expand active pane fullscreen (`[⤢]`) and click again (`[⤡]`) to restore split view |
+| Left-click any pane | Focus pane & forward clicks to Yazi / `agy` / Lazygit / Neovim |
+| Drag pane divider | Resize panes interactively |
+| Double-click pane divider | Toggle full-screen zoom on active pane |
+| Left-click window tab (`0:workspace`, `1:editor`, `2:shell`) | Switch active window |
+| Scroll wheel in pane / status bar | Scroll TUI or shell history / cycle windows on status bar |
+| Left-click or right-click `[ATW]` status badge | Open interactive **ATW Workspace Menu** |
+| Middle-click `[ATW]` status badge | Instant 1-click jump to primary Antigravity (`agy`) pane |
+| Left-click right Git status (`git:<branch>`) | Focus Lazygit diff/review pane |
 
 ## Documentation
 

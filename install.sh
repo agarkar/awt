@@ -83,6 +83,18 @@ seed_file "${SRC_DIR}/config/yazi/yazi.toml"       "${CONFIG_DIR}/yazi/yazi.toml
 seed_file "${SRC_DIR}/config/yazi/keymap.toml"     "${CONFIG_DIR}/yazi/keymap.toml"
 seed_file "${SRC_DIR}/config/themes/default.conf"  "${CONFIG_DIR}/themes/default.conf"
 
+# Migrate v0.1.0 invalid `"$schema" = ...` TOML key and legacy Yazi `<26.x` `"$@"`-only opener in seeded configs
+for _yf in "${CONFIG_DIR}/yazi/yazi.toml" "${CONFIG_DIR}/yazi/keymap.toml"; do
+  if [ -f "$_yf" ] && grep -q '^"\$schema"[[:space:]]*=' "$_yf" 2>/dev/null; then
+    grep -v '^"\$schema"[[:space:]]*=' "$_yf" > "${_yf}.tmp" && mv "${_yf}.tmp" "$_yf"
+    printf '[ok]  Migrated invalid $schema key in %s\n' "$_yf"
+  fi
+done
+if [ -f "${CONFIG_DIR}/yazi/yazi.toml" ] && grep -Fq 'run = '\''${EDITOR:-nvim} "$@"'\''' "${CONFIG_DIR}/yazi/yazi.toml" 2>/dev/null; then
+  cp "${SRC_DIR}/config/yazi/yazi.toml" "${CONFIG_DIR}/yazi/yazi.toml"
+  printf '[ok]  Migrated Yazi 26.x file opener placeholder in %s\n' "${CONFIG_DIR}/yazi/yazi.toml"
+fi
+
 cat > "${CONFIG_DIR}/.install-receipt" <<EOF
 BIN_PATH=${BIN_DIR}/atw
 DATA_DIR=${DATA_DIR}

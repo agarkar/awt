@@ -22,6 +22,18 @@ ATW_ROOT="$(atw_resolve_root)"
 export ATW_ROOT
 export ATW_BIN="${ATW_ROOT}/bin/atw"
 
+# Ensure standard user/Homebrew bin directories are reachable when invoked from `tmux run-shell`
+# (on macOS and Linux, `tmux run-shell` spawns `/bin/sh` with a minimal `/usr/bin:/bin` PATH).
+for _atw_p in "${HOME}/.local/bin" "/opt/homebrew/bin" "/usr/local/bin" "${HOME}/.cargo/bin"; do
+  if [ -d "$_atw_p" ]; then
+    case ":${PATH}:" in
+      *":${_atw_p}:"*) ;;
+      *) PATH="${PATH}:${_atw_p}" ;;
+    esac
+  fi
+done
+export PATH
+
 # shellcheck source=../lib/common.sh
 source "${ATW_ROOT}/lib/common.sh"
 # shellcheck source=../lib/config.sh
@@ -54,6 +66,17 @@ Inside an ATW tmux session (using your configured tmux Prefix, default Ctrl+b):
   Prefix + ${ATW_CFG_KEY_NEW_AGENT}    Open an additional Antigravity agent window
   Prefix + ${ATW_CFG_KEY_HELP}    Display ATW shortcut & command help
   Prefix + ${ATW_CFG_KEY_DETACH}    Detach workspace (leaves all processes running)
+  Prefix + ${ATW_CFG_KEY_STOP}    Stop workspace session (prompts y/n for confirmation)
+
+Mouse Controls (enabled per ATW session via [mouse] in config.toml):
+  Click [⤢] / [⤡] icon      Toggle fullscreen expand / restore on active pane (status bar right)
+  Click any pane            Focus pane & interact with Yazi / agy / Lazygit / Neovim
+  Drag pane border          Resize panes interactively
+  Double-click border       Toggle full-screen zoom on active pane
+  Click window tab          Switch between workspace / editor / shell windows
+  Scroll on status bar      Cycle previous / next window
+  Click [ATW] left badge    Open ATW quick navigation menu (middle-click -> Focus Agent)
+  Click right Git status    Focus Lazygit diff/review pane
 
 Note: Native Antigravity approval prompts remain interactive inside the agent pane.
 EOF
@@ -75,6 +98,7 @@ Usage:
   atw agents [--conversations]    List/switch workspace agent panes or saved conversations
   atw resume [conversation-id]    Resume latest (--continue) or specific conversation in agy
   atw approvals                   Focus active Antigravity agent pane for native approvals
+  atw reload [session|path]       Re-apply ATW keybindings and status bar to a live session
   atw doctor [--strict]           Inspect dependencies and verified agy capabilities
   atw help [keys]                 Show CLI usage or tmux keyboard shortcuts
   atw --version                   Show ATW version
@@ -145,6 +169,10 @@ main() {
       shift
       atw_cmd_approvals "$@"
       ;;
+    reload)
+      shift
+      atw_cmd_reload "$@"
+      ;;
     editor-open)
       shift
       atw_cmd_editor_open "$@"
@@ -160,6 +188,10 @@ main() {
     new-agent-window)
       shift
       atw_cmd_new_agent_window "$@"
+      ;;
+    menu)
+      shift
+      atw_cmd_menu "$@"
       ;;
     -*)
       atw_die "Unknown flag: ${cmd} (run 'atw help' for usage)"

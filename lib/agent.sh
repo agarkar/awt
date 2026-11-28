@@ -10,18 +10,18 @@ if [ -n "${ATW_AGENT_LOADED:-}" ]; then
 fi
 ATW_AGENT_LOADED=1
 
-# List live `@atw_role=agent` panes in an ATW tmux session:
-# window_index \t window_name \t window_id \t pane_id \t primary_flag \t current_cmd
+# List live `@atw_role=agent` panes in an ATW tmux session (pipe-delimited):
+# window_index | window_name | window_id | pane_id | primary_flag | current_cmd
 atw_list_session_agent_panes() {
   local session="$1"
   local raw=""
-  raw="$(atw_tmux list-panes -s -t "=${session}" -F '#{window_index}	#{window_name}	#{window_id}	#{pane_id}	#{@atw_role}	#{@atw_primary_agent}	#{pane_current_command}' 2>/dev/null || true)"
+  raw="$(atw_tmux list-panes -s -t "$session" -F '#{window_index}|#{window_name}|#{window_id}|#{pane_id}|#{@atw_role}|#{@atw_primary_agent}|#{pane_current_command}' 2>/dev/null || true)"
   [ -n "$raw" ] || return 0
 
   local widx wname wid pid role primary pcmd
-  while IFS=$'\t' read -r widx wname wid pid role primary pcmd; do
-    if [ "$role" = "agent" ]; then
-      printf '%s\t%s\t%s\t%s\t%s\t%s\n' \
+  while IFS='|' read -r widx wname wid pid role primary pcmd; do
+    if [ "$role" = "agent" ] || [ "$pcmd" = "agy" ]; then
+      printf '%s|%s|%s|%s|%s|%s\n' \
         "$widx" "$wname" "$wid" "$pid" "${primary:-0}" "${pcmd:--}"
     fi
   done <<EOF
@@ -52,7 +52,7 @@ atw_spawn_agent_window() {
   atw_verify_agy_capabilities || atw_die "Required 'agy' binary (${ATW_CFG_BIN_AGY}) is not available."
 
   local project_root=""
-  project_root="$(atw_tmux show-options -t "=${session}" -qv @atw_project_root 2>/dev/null || true)"
+  project_root="$(atw_tmux show-options -t "$session" -qv @atw_project_root 2>/dev/null || true)"
   if [ -z "$project_root" ] || [ ! -d "$project_root" ]; then
     project_root="$(pwd -P)"
   fi
@@ -67,7 +67,7 @@ atw_spawn_agent_window() {
   cmd="$(atw_build_agent_pane_cmd "$extra_flag" "$extra_arg")"
 
   local new_pane
-  new_pane="$(atw_tmux new-window -P -F '#{pane_id}' -t "=${session}" -n "$window_label" -c "$project_root" "$cmd")"
+  new_pane="$(atw_tmux new-window -P -F '#{pane_id}' -t "${session}:" -n "$window_label" -c "$project_root" "$cmd")"
   atw_tmux set-option -p -t "$new_pane" -q @atw_role "agent"
   atw_tmux set-option -p -t "$new_pane" -q @atw_primary_agent "0"
   printf '%s\n' "$new_pane"
@@ -151,7 +151,7 @@ EOF
   else
     local target_wid="" target_pid=""
     local widx wname wid pid primary pcmd
-    while IFS=$'\t' read -r widx wname wid pid primary pcmd; do
+    while IFS='|' read -r widx wname wid pid primary pcmd; do
       if [ "$primary" = "1" ]; then
         target_wid="$wid"
         target_pid="$pid"
@@ -223,7 +223,7 @@ EOF
       else
         printf '  %-10s %-16s %-8s %-10s %s\n' "WINDOW" "NAME" "PANE" "ROLE" "PROCESS"
         local widx wname wid pid primary pcmd role_label
-        while IFS=$'\t' read -r widx wname wid pid primary pcmd; do
+        while IFS='|' read -r widx wname wid pid primary pcmd; do
           role_label="secondary"
           [ "$primary" = "1" ] && role_label="primary"
           printf '  %-10s %-16s %-8s %-10s %s\n' "#${widx}" "$wname" "$pid" "$role_label" "$pcmd"
@@ -420,7 +420,7 @@ EOF
     # Focus primary agent pane (or let user pick with fzf when interactive outside target pane)
     local chosen_wid="" chosen_pid=""
     local widx wname wid pid primary pcmd
-    while IFS=$'\t' read -r widx wname wid pid primary pcmd; do
+    while IFS='|' read -r widx wname wid pid primary pcmd; do
       if [ "$primary" = "1" ]; then
         chosen_wid="$wid"
         chosen_pid="$pid"
