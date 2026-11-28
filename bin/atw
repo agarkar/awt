@@ -1,0 +1,178 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Resolve real location of bin/atw (even when invoked through ~/.local/bin/atw symlink)
+atw_resolve_root() {
+  local src="${BASH_SOURCE[0]}"
+  while [ -L "$src" ]; do
+    local dir
+    dir="$(cd -P "$(dirname -- "$src")" && pwd)"
+    src="$(readlink "$src")"
+    case "$src" in
+      /*) ;;
+      *) src="${dir}/${src}" ;;
+    esac
+  done
+  local bin_dir
+  bin_dir="$(cd -P "$(dirname -- "$src")" && pwd)"
+  (cd -P "${bin_dir}/.." && pwd)
+}
+
+ATW_ROOT="$(atw_resolve_root)"
+export ATW_ROOT
+export ATW_BIN="${ATW_ROOT}/bin/atw"
+
+# shellcheck source=../lib/common.sh
+source "${ATW_ROOT}/lib/common.sh"
+# shellcheck source=../lib/config.sh
+source "${ATW_ROOT}/lib/config.sh"
+# shellcheck source=../lib/dependencies.sh
+source "${ATW_ROOT}/lib/dependencies.sh"
+
+# Optional modules loaded as phases exist
+for _mod in sessions.sh git.sh status.sh agent.sh workspace.sh; do
+  if [ -f "${ATW_ROOT}/lib/${_mod}" ]; then
+    # shellcheck disable=SC1090
+    source "${ATW_ROOT}/lib/${_mod}"
+  fi
+done
+
+atw_config_init_defaults
+
+atw_cmd_help() {
+  local topic="${1:-}"
+  if [ "$topic" = "keys" ] || [ "$topic" = "shortcuts" ]; then
+    cat <<EOF
+Antigravity Terminal Workspace (atw) — Keyboard Navigation
+
+Inside an ATW tmux session (using your configured tmux Prefix, default Ctrl+b):
+  Prefix + ${ATW_CFG_KEY_AGENT}    Focus primary Antigravity agent pane
+  Prefix + ${ATW_CFG_KEY_FILES}    Focus Yazi file explorer pane
+  Prefix + ${ATW_CFG_KEY_GIT}    Focus Lazygit diff/review pane
+  Prefix + ${ATW_CFG_KEY_EDITOR}    Switch to full-screen Neovim editor window
+  Prefix + ${ATW_CFG_KEY_SHELL}    Switch to shell/test/debug window
+  Prefix + ${ATW_CFG_KEY_NEW_AGENT}    Open an additional Antigravity agent window
+  Prefix + ${ATW_CFG_KEY_HELP}    Display ATW shortcut & command help
+  Prefix + ${ATW_CFG_KEY_DETACH}    Detach workspace (leaves all processes running)
+
+Note: Native Antigravity approval prompts remain interactive inside the agent pane.
+EOF
+    return 0
+  fi
+
+  cat <<EOF
+Antigravity Terminal Workspace (atw v${ATW_VERSION})
+Keyboard-first terminal development workspace around Google Antigravity CLI (agy).
+
+Usage:
+  atw [project-path]              Open or reattach workspace for directory (default: .)
+  atw open [path]                 Open or reattach workspace for directory
+  atw list                        List active ATW tmux workspaces
+  atw attach [session|path]       Attach or switch to an existing ATW workspace
+  atw stop [session|path] [--yes] Stop an ATW workspace after confirmation
+  atw diff [path]                 Focus Git diff/review (Lazygit) pane
+  atw agent [path]                Focus or restart primary Antigravity agent pane
+  atw agents [--conversations]    List/switch workspace agent panes or saved conversations
+  atw resume [conversation-id]    Resume latest (--continue) or specific conversation in agy
+  atw approvals                   Focus active Antigravity agent pane for native approvals
+  atw doctor [--strict]           Inspect dependencies and verified agy capabilities
+  atw help [keys]                 Show CLI usage or tmux keyboard shortcuts
+  atw --version                   Show ATW version
+
+Examples:
+  atw open .
+  atw open "~/projects/my app"
+  atw doctor
+  atw help keys
+EOF
+}
+
+main() {
+  local cmd="${1:-}"
+
+  case "$cmd" in
+    "" )
+      if declare -F atw_cmd_open >/dev/null 2>&1; then
+        atw_cmd_open "."
+      else
+        atw_cmd_help
+      fi
+      ;;
+    -h|--help|help)
+      shift || true
+      atw_cmd_help "$@"
+      ;;
+    -v|--version|version)
+      printf 'atw %s\n' "${ATW_VERSION}"
+      ;;
+    doctor)
+      shift
+      atw_cmd_doctor "$@"
+      ;;
+    open)
+      shift
+      atw_cmd_open "$@"
+      ;;
+    list|ls)
+      shift
+      atw_cmd_list "$@"
+      ;;
+    attach)
+      shift
+      atw_cmd_attach "$@"
+      ;;
+    stop|kill)
+      shift
+      atw_cmd_stop "$@"
+      ;;
+    diff)
+      shift
+      atw_cmd_diff "$@"
+      ;;
+    agent)
+      shift
+      atw_cmd_agent "$@"
+      ;;
+    agents)
+      shift
+      atw_cmd_agents "$@"
+      ;;
+    resume)
+      shift
+      atw_cmd_resume "$@"
+      ;;
+    approvals)
+      shift
+      atw_cmd_approvals "$@"
+      ;;
+    editor-open)
+      shift
+      atw_cmd_editor_open "$@"
+      ;;
+    status-render)
+      shift
+      atw_cmd_status_render "$@"
+      ;;
+    focus-pane)
+      shift
+      atw_cmd_focus_pane "$@"
+      ;;
+    new-agent-window)
+      shift
+      atw_cmd_new_agent_window "$@"
+      ;;
+    -*)
+      atw_die "Unknown flag: ${cmd} (run 'atw help' for usage)"
+      ;;
+    *)
+      # Support `atw [project-path]` shorthand when first argument is a path / directory
+      if [ -d "$(atw_expand_tilde "$cmd")" ]; then
+        atw_cmd_open "$@"
+      else
+        atw_die "Unknown command or non-existent project directory: ${cmd} (run 'atw help')"
+      fi
+      ;;
+  esac
+}
+
+main "$@"
