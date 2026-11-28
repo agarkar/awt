@@ -1,0 +1,9 @@
+# OS / editor artifacts
+.DS_Store
+*.swp
+*.swo
+*~
+
+# Local runtime sockets or test scratch
+.install-receipt
+*.nvim.sock

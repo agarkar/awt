@@ -1,0 +1,58 @@
+# Antigravity Terminal Workspace (ATW) — Default Configuration
+# Copy or customize at: ~/.config/atw/config.toml
+# Existing ~/.tmux.conf, Neovim, Yazi, and Antigravity settings are preserved.
+
+[workspace]
+# Default base directory for projects (informational / shorthand)
+project_root = "~"
+# Preferred shell for workspace shell window & pane fallbacks (empty = $SHELL)
+# shell = "/bin/zsh"
+# Preferred editor override (empty = nvim -> $EDITOR -> vim -> vi)
+editor = ""
+# Status bar color theme name from ~/.config/atw/themes/<name>.conf
+theme = "default"
+
+[layout]
+# Left file explorer pane width percentage in the `workspace` window (15-45)
+files_width_percent = 25
+# Lower-right Lazygit pane height percentage in the `workspace` window (15-50)
+git_height_percent = 30
+# Minimum terminal size for the 3-pane split before adapting to compact mode
+min_columns = 100
+min_lines = 26
+
+[paths]
+tmux = "tmux"
+agy = "agy"
+yazi = "yazi"
+lazygit = "lazygit"
+nvim = "nvim"
+fzf = "fzf"
+rg = "rg"
+
+[agent]
+# Optional verified `agy` flags (leave empty to use your Antigravity defaults)
+default_agent = ""
+default_model = ""
+# Extra public CLI flags passed to `agy` (note: --dangerously-skip-permissions is blocked)
+extra_args = ""
+
+[status]
+enabled = true
+interval_seconds = 5
+show_git = true
+show_workspace_id = true
+
+[keybindings]
+# Bindings use your existing tmux Prefix (default Ctrl+b) and apply only inside ATW sessions.
+enabled = true
+# Skip binding any key that is already custom-bound in ~/.tmux.conf
+respect_existing = true
+focus_agent = "a"
+focus_files = "f"
+focus_git = "g"
+focus_editor = "e"
+focus_shell = "s"
+new_agent = "n"
+help = "?"
+detach = "d"
